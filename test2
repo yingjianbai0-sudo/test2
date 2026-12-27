@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>乒乓球 Pong</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    background: #0e0e12;
+    font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+    color: #888;
+  }
+  canvas {
+    background: #000; border-radius: 14px;
+    box-shadow: 0 0 60px rgba(0, 255, 255, .12);
+    max-width: 96vw;
+  }
+  .hint { font-size: 13px; letter-spacing: .5px; }
+</style>
+</head>
+<body>
+<canvas id="game" width="800" height="500"></canvas>
+<div class="hint">W / S 或 移动鼠标 控制 · 空格 暂停 · R 重开</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('game');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  const PADDLE_W = 12, PADDLE_H = 90;
+  const BALL_R = 8;
+  const MAX_BOUNCE = Math.PI / 3;   // 最大反弹角 60°
+  const WIN_SCORE = 11;
+  const MAX_BALL_SPEED = 620;
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  let player, ai, ball, playerScore, aiScore, paused, winner, mouseY = null;
+  const keys = {};
+
+  function newMatch() {
+    playerScore = 0; aiScore = 0;
+    winner = null; paused = false;
+    player = { x: 24, y: H / 2, w: PADDLE_W, h: PADDLE_H };
+    ai     = { x: W - 24 - PADDLE_W, y: H / 2, w: PADDLE_W, h: PADDLE_H };
+    serve(1);
+  }
+
+  function serve(dir) {
+    let vy = (Math.random() * 2 - 1) * 220;
+    if (Math.abs(vy) < 60) vy = vy >= 0 ? 60 : -60;  // 避免球横着飞
+    ball = { x: W / 2, y: H / 2, r: BALL_R, vx: 380 * dir, vy };
+  }
+
+  function checkWinner() {
+    if (playerScore >= WIN_SCORE || aiScore >= WIN_SCORE) {
+      winner = playerScore > aiScore ? '你赢了 🎉' : 'AI 赢了 🤖';
+      return true;
+    }
+    return false;
+  }
+
+  function overlap(p) {
+    return ball.x + ball.r > p.x && ball.x - ball.r < p.x + p.w &&
+           ball.y + ball.r > p.y - p.h / 2 && ball.y - ball.r < p.y + p.h / 2;
+  }
+
+  function bounce(p, dir) {
+    // 先推回挡板外侧，避免连续判定
+    ball.x = dir === 1 ? p.x + p.w + ball.r : p.x - ball.r;
+
+    const rel = clamp((ball.y - p.y) / (p.h / 2), -1, 1);
+    const angle = rel * MAX_BOUNCE;
+    const speed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.06, MAX_BALL_SPEED);
+
+    ball.vx = Math.cos(angle) * speed * dir;
+    ball.vy = Math.sin(angle) * speed;
+    if (Math.abs(ball.vx) < 120) ball.vx = 120 * dir;
+  }
+
+  function update(dt) {
+    // 玩家
+    const PSPEED = 520;
+    if (keys.w || keys.arrowup)   { player.y -= PSPEED * dt; mouseY = null; }
+    if (keys.s || keys.arrowdown) { player.y += PSPEED * dt; mouseY = null; }
+    if (mouseY !== null) player.y += (mouseY - player.y) * Math.min(1, 18 * dt);
+    player.y = clamp(player.y, PADDLE_H / 2, H - PADDLE_H / 2);
+
+    // AI
+    const AISPEED = 360;
+    ai.y += clamp(ball.y - ai.y, -AISPEED * dt, AISPEED * dt);
+    ai.y = clamp(ai.y, PADDLE_H / 2, H - PADDLE_H / 2);
+
+    // 球
+    ball.x += ball.vx * dt;
+    ball.y += ball.vy * dt;
+
+    if (ball.y - ball.r < 0) { ball.y = ball.r;     ball.vy = Math.abs(ball.vy); }
+    if (ball.y + ball.r > H) { ball.y = H - ball.r; ball.vy = -Math.abs(ball.vy); }
+
+    if (ball.vx < 0 && overlap(player)) bounce(player, 1);
+    if (ball.vx > 0 && overlap(ai))     bounce(ai, -1);
+
+    // 得分
+    if (ball.x + ball.r < 0) {
+      aiScore++;
+      if (!checkWinner()) serve(1);
+    } else if (ball.x - ball.r > W) {
+      playerScore++;
+      if (!checkWinner()) serve(-1);
+    }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    // 中线
+    ctx.setLineDash([10, 14]);
+    ctx.strokeStyle = '#1e1e28';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 0);
+    ctx.lineTo(W / 2, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 分数
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 56px system-ui';
+    ctx.fillStyle = '#1f2a2a';
+    ctx.fillText(playerScore, W / 2 - 70, 80);
+    ctx.fillStyle = '#2a1f2a';
+    ctx.fillText(aiScore, W / 2 + 70, 80);
+
+    // 挡板
+    ctx.fillStyle = '#39e6ff';
+    ctx.fillRect(player.x, player.y - player.h / 2, player.w, player.h);
+    ctx.fillStyle = '#ff5cf0';
+    ctx.fillRect(ai.x, ai.y - ai.h / 2, ai.w, ai.h);
+
+    // 球
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+
+    // 暂停 / 结束覆盖层
+    if (winner || paused) {
+      ctx.fillStyle = 'rgba(0,0,0,.65)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 40px system-ui';
+      ctx.fillText(winner || '已暂停', W / 2, H / 2);
+      ctx.font = '16px system-ui';
+      ctx.fillStyle = '#9aa';
+      ctx.fillText(winner ? '按 R 重新开始' : '按空格继续', W / 2, H / 2 + 44);
+    }
+  }
+
+  let last = performance.now();
+  function loop(t) {
+    const dt = Math.min((t - last) / 1000, 0.02);  // 限制步长，防止球穿透挡板
+    last = t;
+    if (!paused && !winner) update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // 输入
+  window.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!winner) paused = !paused;
+    }
+    if (k === 'r') newMatch();
+  });
+  window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+  cv.addEventListener('mousemove', e => {
+    const rect = cv.getBoundingClientRect();
+    mouseY = (e.clientY - rect.top) * (H / rect.height);
+  });
+  cv.addEventListener('mouseleave', () => { mouseY = null; });
+
+  newMatch();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
